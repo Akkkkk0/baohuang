@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f9edd7">
+  <title>三国保皇 · 单机牌局</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23b64634'/%3E%3Ctext x='3' y='38' font-size='40' fill='white'%3E%E7%9A%87%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="game lobby" id="game">
+    <header class="toolbar">
+      <div class="title"><h1>三国保皇</h1><span class="seal">单机</span></div>
+      <div class="round" id="round"></div>
+      <nav aria-label="牌局工具">
+        <button data-action="home" aria-label="返回主界面" title="保存并返回主界面"><i data-icon="home"></i><span>首页</span></button>
+        <button data-action="log" aria-label="牌局记录" title="牌局记录"><i data-icon="scroll"></i><span>牌谱</span></button>
+        <button data-action="rules" aria-label="游戏规则" title="游戏规则"><i data-icon="book"></i><span>规则</span></button>
+        <button data-action="stats" aria-label="我的战绩" title="我的战绩"><i data-icon="chart"></i><span>战绩</span></button>
+        <div class="divider"></div>
+        <button data-action="sound" id="sound"></button>
+        <button data-action="settings" aria-label="对局设置" title="对局设置"><i data-icon="gear"></i></button>
+      </nav>
+    </header>
+    <section id="lobby" aria-label="主界面">
+      <div id="hero-cards" aria-hidden="true"></div>
+      <div class="title"><h1>三国保皇</h1><span class="seal">单机</span></div>
+      <fieldset class="table-size">
+        <legend><span class="flourish">选择人数</span></legend>
+        <div class="sizes">
+          <label><input type="radio" name="players" value="5" checked><span><b>5</b>人</span></label>
+          <label><input type="radio" name="players" value="6"><span><b>6</b>人</span></label>
+          <label><input type="radio" name="players" value="7"><span><b>7</b>人</span></label>
+          <label><input type="radio" name="players" value="8"><span><b>8</b>人</span></label>
+          <label><input type="radio" name="players" value="9"><span><b>9</b>人</span></label>
+        </div>
+      </fieldset>
+      <div id="lineup" aria-live="polite"></div>
+      <button class="action primary" data-action="start">开始游戏</button>
+      <button data-action="resume" id="resume" hidden></button>
+    </section>
+    <section class="arena" aria-label="牌桌">
+      <div id="seats"></div>
+      <div class="middle">
+        <div id="trick"></div>
+        <div id="prompt" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+    <div class="deskbar">
+      <div id="self"></div>
+      <div id="actions"></div>
+      <div id="helpers"></div>
+    </div>
+    <section class="hand" id="hand" aria-label="我的手牌"></section>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <dialog id="panel" aria-labelledby="panel-title"></dialog>
+  <noscript>请启用 JavaScript 来运行单机牌局。</noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
