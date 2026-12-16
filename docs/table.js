@@ -10,10 +10,35 @@ const put = (id, html) => {
   rendered.set(id, html);
 };
 export const score = n => n > 0 ? '+' + n : String(n);
-export const badge = role => '<span class="badge" data-role="' + role + '">' + role + '</span>';
+export const badge = (role, guessed = false) =>
+  '<span class="badge" data-role="' + role + '">' + role + (guessed ? '?' : '') + '</span>';
 export const chinese = '零一二三四五六七八九';
 const nameOf = i => i === 0 ? '你' : names[i];
 const flourished = msg => '<span class="flourish">' + msg + '</span>';
+export const outcome = ({sweep,total}) =>
+  sweep ? '内奸通吃' : total > 0 ? '皇保胜出' : total < 0 ? '平民胜出' : '两营平局';
+
+export function showBanter(view, index) {
+  const {players,banter,result} = view;
+  const {wave,seat,target,text} = banter[index];
+  const total = players.length, current = index % total + 1;
+  const delta = result.delta[seat];
+  const stage = el('banter');
+  stage.innerHTML = '<div class="banter-title">' + icon('chat') + '赛后斗嘴' +
+    '<span>第' + chinese[wave] + '轮　' + current + ' / ' + total + '</span></div>' +
+    '<div class="banter-line">' + portrait(seat) + '<div><div class="speaker"><b>' + names[seat] +
+    '</b>' + badge(players[seat].role) + '<strong class="' + (delta < 0 ? 'loss' : delta > 0 ? 'gain' : '') + '">' +
+    score(delta) + '</strong>' + (seat === 0 ? '<small>角色自动发言</small>' : '') +
+    '</div><p></p></div></div><div class="banter-quote"></div>';
+  stage.querySelector('p').textContent = text;
+  const quote = stage.querySelector('.banter-quote');
+  if (wave === 2) {
+    const first = banter.find(line => line.wave === 1 && line.seat === target);
+    quote.textContent = '回' + names[target] + '「' + first.text + '」';
+  } else {
+    quote.textContent = '对' + names[target] + '说';
+  }
+}
 
 function seats(view, marks) {
   const size = view.players.length;
@@ -32,8 +57,8 @@ function seats(view, marks) {
     const cls = ['seat', king ? 'king' : '', i === view.turn ? 'active' : '', status !== 'active' ? 'done' : '', y === 20 ? 'top-seat' : x < 50 ? 'west' : 'east'].join(' ');
     const identity = role ? role : mark ? '推测为' + mark : '点击猜测身份';
     const identityHtml = king ? '<span class="imperial">' + icon('crown') + '皇帝</span>' :
-      mark ? badge(mark) : '<span class="unknown">?</span>';
-    const msg = status === 'active' ?
+      mark ? badge(mark,!role) : '<span class="unknown">?</span>';
+    const msg = status === 'unfinished' ? '' : status === 'active' ?
       (passed.has(i) ? '<span class="speech">不出</span>' :
         i === view.turn ? '<span class="speech thinking"><b></b><b></b><b></b></span>' : '') :
       '<span class="stamp ' + status + '">' + (status === 'out' ? '走' : '关') + '</span>';
@@ -47,7 +72,7 @@ function seats(view, marks) {
 function showTable(view) {
   const {turn, table, result} = view;
   if (result) {
-    put('trick', '<div class="empty-art"></div>' + flourished('本局结束'));
+    put('trick', flourished(outcome(result)));
     return;
   }
   if (!table) {
@@ -79,13 +104,15 @@ function renderHand(view, descending) {
   const split = phone && piles.length > 8;
   const mid = Math.ceil(piles.length / 2);
   const groups = split ? [piles.slice(0, mid), piles.slice(mid)] : [piles];
-  const key = view.players[0].status + limit + JSON.stringify(groups);
+  const key = view.players[0].status + limit + !!view.result + JSON.stringify(groups);
   if (root.dataset.key === key) return;
   root.dataset.key = key;
   root.classList.toggle('split', split);
-  if (view.players[0].status !== 'active') {
-    root.innerHTML = '<div class="watch">' + (view.players[0].status === 'out' ? '已走掉' : '已被关') +
-      (view.result ? ' · 本局结束' : ' · 观战中') + '</div>';
+  const status = view.players[0].status;
+  if (status !== 'active') {
+    const label = status === 'unfinished' ? '本局提前结束' :
+      (status === 'out' ? '已走掉' : '已被关') + (view.result ? ' · 本局结束' : ' · 观战中');
+    root.innerHTML = '<div class="watch">' + label + '</div>';
     return;
   }
   root.innerHTML = groups.map(row => '<div class="hand-row" style="--cols:' + row.length + '">' +
@@ -133,13 +160,15 @@ export function updateChoice(view, selected, auto) {
     '<button class="action' + (primary ? ' primary' : '') + '" data-action="' + key + '"' +
     (disabled ? ' disabled' : '') + '>' + icon(ico) + label + '</button>';
   let actions;
-  if (result) actions = action('result','查看结算','scroll',false,true);
+  if (result) actions = action('result','查看结算','scroll',false,true) +
+    (view.banter?.length ? action('next','下一局','arrow') : '');
   else if (watching) actions = action('fast','看完本局','arrow',false,true);
   else if (auto) actions = action('auto','取消托管','auto',false,true);
   else actions = action('pass','不出','pass',!mine || !table) +
       action('hint','提示','bulb',!mine) + action('play','出牌','cards',!mine || !!move.error,true);
   put('actions', actions);
   put('helpers', result || watching ? '' :
+    '<button data-action="chat">' + icon('chat') + '发言</button>' +
     (selected.length ? '<button data-action="clear">' + icon('reset') + '撤选</button>' : '<button data-action="sort">' + icon('sort') + '理牌</button>') +
     '<button data-action="auto" aria-pressed="' + auto + '">' + icon('auto') + '托管</button>');
 }

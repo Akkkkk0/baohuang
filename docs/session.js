@@ -1,8 +1,8 @@
 // GitHub project sites may share one origin, so scope the key to this path.
-const key = 'sanguo-baohuang:v1:' + location.pathname.replace(/index\.html$/, '');
+const storageKey = () => 'sanguo-baohuang:v1:' + location.pathname.replace(/index\.html$/, '');
 export function load() {
   try {
-    const saved = JSON.parse(localStorage.getItem(key));
+    const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved?.prefs && saved.stats && (saved.game === null ||
         (saved.game?.roles?.length >= 5 && saved.game.roles.length <= 9 &&
          saved.game.hands?.length === saved.game.roles.length))) return saved;
@@ -16,7 +16,7 @@ export function load() {
 
 export function save(session) {
   try {
-    localStorage.setItem(key, JSON.stringify(session));
+    localStorage.setItem(storageKey(), JSON.stringify(session));
     return true;
   } catch {
     return false;
@@ -28,6 +28,7 @@ export function record({game, stats}) {
   stats.rounds++;
   if (delta > 0) stats.wins++;
   stats.points += delta;
-  stats.recent.unshift({role: game.roles[0], place: game.result.order.indexOf(0) + 1, delta, size: game.roles.length});
+  const place = game.result.unfinished?.includes(0) ? null : game.result.order.indexOf(0) + 1;
+  stats.recent.unshift({role: game.roles[0], place, delta, size: game.roles.length});
   stats.recent.length = Math.min(stats.recent.length, 20);
 }

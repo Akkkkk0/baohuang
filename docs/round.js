@@ -15,8 +15,9 @@ export function placePoints(size) {
   return Array.from({length: m}, (_, i) => half - i - Number(m % 2 === 0 && i >= half));
 }
 
-// Order includes the spy. Points skip the spy; the duel uses the full order.
-export function settle(roles, order) {
+// In a sweep, unranked seats occupy the gap between the winner and the
+// already closed seats. Their display order has no scoring significance.
+export function settle(roles, order, unfinished = []) {
   const spy = roles.indexOf(SPY), king = roles.indexOf(KING);
   const sweep = order[0] === spy;
   const spyWins = order.indexOf(spy) < order.indexOf(king);
@@ -25,7 +26,9 @@ export function settle(roles, order) {
   let total = 0, next = 0;
   for (const seat of order) {
     if (seat === spy) continue;
-    points[seat] = scale[next++];
+    const value = scale[next++];
+    if (unfinished.includes(seat)) continue;
+    points[seat] = value;
     if (royal(roles[seat])) total += points[seat];
   }
   const result = Math.sign(total);
@@ -35,7 +38,7 @@ export function settle(roles, order) {
     if (sweep) return -1;
     return royal(role) ? royalScore : total === 0 ? 0 : -result;
   });
-  return {order, points, total, spyWins, sweep, delta};
+  return {order, points, total:unfinished.length ? null : total, spyWins, sweep, delta, unfinished};
 }
 
 function shuffle(items, random) {
@@ -122,17 +125,26 @@ function goOut(game, seat) {
   game.log.push({type: 'out', seat});
 }
 
-function advance(game, seat) {
+// Also used when resuming an older save that continued past a spy sweep.
+export function finishIfDecided(game) {
+  if (game.result) return false;
   const {out, closed, roles} = game;
-  if (out.length + closed.length === roles.length - 1) {
+  const sweep = roles[out[0]] === SPY;
+  if (!sweep && out.length + closed.length < roles.length - 1) return false;
+  const unfinished = roles.map((_,i) => i).filter(i => !out.includes(i) && !closed.includes(i));
+  if (!sweep && unfinished.length === 1) {
     // With no opponents the remaining player can lead every group, then the 3.
-    goOut(game, nextSeat(game, seat));
-    game.result = settle(roles, [...out, ...closed.slice().reverse()]);
-    game.scores = game.scores.map((score, i) => score + game.result.delta[i]);
-    game.turn = null;
-    game.table = null;
-    return;
+    goOut(game, unfinished.pop());
   }
+  game.result = settle(roles, [...out, ...unfinished, ...closed.slice().reverse()], unfinished);
+  game.scores = game.scores.map((score, i) => score + game.result.delta[i]);
+  game.turn = null;
+  game.table = null;
+  return true;
+}
+
+function advance(game, seat) {
+  if (finishIfDecided(game)) return;
   game.turn = nextSeat(game, seat);
   if (game.table?.seat === game.turn) {
     game.table = null;
@@ -180,11 +192,13 @@ export function act(game, seat, selected) {
 // UI and bots receive the same public facts plus the observer's own cards.
 export function viewFor(game, me) {
   const {roles, turn, number, scores, out, closed, table, log, result} = game;
-  const players = roles.map((role, i) => ({
-    role: result || i === me || role === KING ? role : null,
-    status: out.includes(i) ? 'out' : closed.includes(i) ? 'closed' : 'active',
-    score: scores[i]
-  }));
+  const players = roles.map((role, i) => {
+    const status = out.includes(i) ? 'out' : closed.includes(i) ? 'closed' :
+      result?.unfinished?.includes(i) ? 'unfinished' : 'active';
+    return {role: result || status !== 'active' || i === me || role === KING ? role : null,
+      status, score:scores[i]};
+  });
   const transfers = game.transfers.filter(t => t.from === me || t.to === me);
-  return {me, number, players, turn, hand: game.hands[me], table, log, result, transfers};
+  return {me, number, players, turn, hand: game.hands[me], table, log, result, transfers, cast:game.cast,
+    banter:result ? game.banter : undefined};
 }

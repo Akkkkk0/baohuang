@@ -1,13 +1,18 @@
 import {heroCards, icon, names} from './art.js';
-import {act, newRound, viewFor} from './round.js';
+import {act, finishIfDecided, newRound, viewFor} from './round.js';
 import {ranksOf, judge} from './rules.js';
-import {choose, suggestions} from './strategy.js';
-import {chinese, drawTable, showPlay, updateChoice} from './table.js';
+import {suggestions} from './strategy.js';
+import {speak, answer} from './dialogue.js';
+import {banter} from './banter.js';
+import {bubble, clearBubbles, positionBubbles} from './bubbles.js';
+import {think, cancelThought, warmup} from './think.js';
+import {decide} from './engine.js';
+import {chinese, drawTable, showPlay, showBanter, updateChoice} from './table.js';
 import {flyDeal, flyPlay, motionEnabled} from './motion.js';
 import {load, save, record} from './session.js';
 import {
   rulesPanel, markPanel, logPanel, statsPanel, settingsPanel,
-  confirmPanel, resultPanel, transferText, quantityPanel, lineup
+  confirmPanel, resultPanel, transferText, quantityPanel, lineup, chatPanel
 } from './panels.js';
 
 for (const node of document.querySelectorAll('[data-icon]')) node.outerHTML = icon(node.dataset.icon);
@@ -24,6 +29,7 @@ const {prefs} = session;
 let game = session.game;
 let selected = [], hintIndex = 0, auto = false;
 let botTimer, toastTimer, audio, newSize;
+let version = 0, replyTimer, banterTimer, previousBanter;
 let storageWarning = false;
 const view = () => game ? viewFor(game, 0) : null;
 
@@ -32,7 +38,8 @@ function updateLineup() {
 }
 
 function home() {
-  clearTimeout(botTimer);
+  pause();
+  clearTalk();
   auto = false;
   selected = [];
   hintIndex = 0;
@@ -86,7 +93,7 @@ function updateSound() {
 }
 
 function show(html) {
-  clearTimeout(botTimer);
+  pause();
   panel.innerHTML = html;
   if (!panel.open) panel.showModal();
   panel.querySelector('[data-action="close"]').focus({preventScroll:true});
@@ -95,12 +102,101 @@ function show(html) {
 function draw() {
   if (atHome() || root.inert) return;
   drawTable(view(), {selected, auto, descending:prefs.descending, marks:session.marks});
+  positionBubbles();
+}
+
+function pause() {
+  version++;
+  clearTimeout(botTimer);
+  cancelThought();
 }
 
 function schedule(elapsed = 0) {
-  clearTimeout(botTimer);
+  pause();
   if (atHome() || root.inert || game.result || panel.open || document.hidden || (!auto && game.turn === 0)) return;
-  botTimer = setTimeout(() => perform(choose(viewFor(game, game.turn))), Math.max(0, prefs.speed - elapsed));
+  const token = version;
+  const task = think(viewFor(game,game.turn),prefs);
+  botTimer = setTimeout(async () => {
+    const decision = await task;
+    if (decision && token === version) perform(decision.play,decision);
+  },Math.max(0, prefs.speed - elapsed));
+}
+
+function recordDecision(seat,index,review) {
+  if (!seat || !review?.canPlay) return;
+  const reviews = game.reviews ??= [];
+  const previous = reviews.findLast(e => e.seat === seat);
+  if (!previous || previous.plan !== review.plan || previous.reserve !== review.reserve || review.revised || review.mask ||
+      review.blocked || review.split || review.safe) reviews.push({...review,seat,index});
+}
+
+function sendMessage(message) {
+  if (!message) return;
+  game.log.push(message);
+  remember();
+  bubble(message);
+  clearTimeout(replyTimer);
+  if (prefs.chatter === 'off') return;
+  const listeners = view().players.flatMap((p,i) => i && p.status === 'active' ? [i] : []);
+  const listener = message.target ?? listeners[Math.floor(Math.random()*listeners.length)];
+  if (!listener) return;
+  // An addressed opponent can answer even while the human is still choosing
+  // cards. Re-evaluate any pending decision against the new public history.
+  function respond() {
+    if (atHome() || game.result || prefs.chatter === 'off') return;
+    if (root.inert || panel.open || document.hidden) {
+      replyTimer = setTimeout(respond,300);
+      return;
+    }
+    const reply = answer(viewFor(game,listener), message);
+    if (reply) {
+      game.log.push(reply);
+      remember();
+      bubble(reply);
+      schedule();
+    }
+  }
+  replyTimer = setTimeout(respond,1500);
+}
+
+function clearTalk() {
+  clearTimeout(replyTimer);
+  clearTimeout(banterTimer);
+  clearBubbles();
+  root.classList.remove('bantering');
+  document.getElementById('banter').replaceChildren();
+}
+
+function finishRound() {
+  clearTalk();
+  auto = false;
+  record(session);
+  if (prefs.chatter !== 'off') game.banter = banter(view(),Math.random,previousBanter);
+}
+
+function playBanter() {
+  if (!game.banter?.length) return actions.result();
+  clearTalk();
+  panel.close();
+  root.classList.add('bantering');
+  const final = view();
+  const startedMuted = prefs.chatter === 'off';
+  let index = 0;
+  function advance() {
+    if (panel.open || document.hidden) {
+      banterTimer = setTimeout(advance,300);
+      return;
+    }
+    const line = final.banter[index];
+    if (!line || (!startedMuted && prefs.chatter === 'off')) return actions.result();
+    showBanter(final,index++);
+    bubble(line);
+    const next = final.banter[index];
+    const pause = next && next.wave !== line.wave ? 550 : 0;
+    const delay = (line.wave === 2 ? 850 : 600) + line.text.length * 27 + Math.random() * 390;
+    banterTimer = setTimeout(advance,next ? delay + pause : 2450);
+  }
+  advance();
 }
 
 // Pause the turn clock while the visible table catches up with the saved round.
@@ -117,18 +213,21 @@ async function animate(phase, run) {
   }
 }
 
-async function perform(play) {
+async function perform(play, decision) {
   const started = performance.now();
   const seat = game.turn;
   const before = game.log.length;
   const played = act(game, seat, play);
+  recordDecision(seat,before,decision?.review);
+  // A late interception may have closed the player this message addresses.
+  const recipient = decision?.line?.target;
+  const gone = game.out.includes(recipient) || game.closed.includes(recipient);
+  const line = !game.result && !gone && decision?.line;
+  if (line) game.log.push(line);
   if (seat === 0) selected = [];
   hintIndex = 0;
   toast.hidden = true;
-  if (game.result) {
-    record(session);
-    auto = false;
-  }
+  if (game.result) finishRound();
   remember();
   if (played && motionEnabled()) {
     showPlay(played);
@@ -136,15 +235,17 @@ async function perform(play) {
     await animate('throwing', () => flyPlay(played.seat, duration));
   }
   draw();
+  if (line) bubble(line,true);
   if (game.result) {
     const notes = game.result.delta[0] > 0 ? [392,494,587,784] : [494,392,330];
     notes.forEach((n,i) => note(n, .35, i * .12));
-    show(resultPanel(view(), session.marks));
+    playBanter();
   } else {
     const exit = game.log.slice(before).find(ev => ev.type === 'out' || ev.type === 'closed');
     if (exit) {
       const won = exit.type === 'out';
-      notify((exit.seat === 0 ? '你' : names[exit.seat]) + (won ? '已走掉' : '被关了'));
+      const who = exit.seat === 0 ? '你' : names[exit.seat];
+      notify(who + '（' + game.roles[exit.seat] + '）' + (won ? '已走掉' : '被关了'));
       note(won ? 784 : 196, .28);
     } else if (play) {
       note(440); note(659,.14,.05);
@@ -154,8 +255,12 @@ async function perform(play) {
 }
 
 async function begin(size, next) {
-  clearTimeout(botTimer);
+  pause();
+  clearTalk();
+  warmup();
+  previousBanter = game?.banter;
   game = session.game = newRound(size, next ? game : null);
+  game.cast = Math.floor(Math.random() * 4294967296);
   auto = false;
   session.marks = {};
   selected = [];
@@ -216,14 +321,27 @@ const actions = {
   play() { if (game.turn === 0 && !judge(selected, game.table?.move).error) perform(selected); },
   pass() { if (game.turn === 0 && game.table) perform(null); },
   auto() { auto = !auto; selected = []; draw(); schedule(); },
-  fast() {
-    clearTimeout(botTimer);
-    while (!game.result) act(game, game.turn, choose(viewFor(game, game.turn)));
-    record(session);
-    auto = false;
+  async fast() {
+    pause();
+    clearTalk();
+    await animate('skipping',async () => {
+      let started = performance.now();
+      while (!game.result) {
+        const seat = game.turn;
+        const {play,review} = decide(viewFor(game,seat),{budget:0,chatter:'off'});
+        recordDecision(seat,game.log.length,review);
+        act(game,seat,play);
+        if (performance.now() - started > 12) {
+          await new Promise(resolve => setTimeout(resolve,0));
+          started = performance.now();
+        }
+      }
+    });
+    if (!game.result) { draw(); schedule(); return; }
+    finishRound();
     remember();
     draw();
-    show(resultPanel(view(), session.marks));
+    playBanter();
   },
   next() { begin(game.roles.length, true); },
   sound() { prefs.sound = !prefs.sound; updateSound(); remember(); note(659); },
@@ -246,8 +364,22 @@ const actions = {
     show(confirmPanel(newSize));
   },
   confirm() { begin(newSize, false); },
-  result() { show(resultPanel(view(), session.marks)); },
+  result() { clearTalk(); show(resultPanel(view(), session.marks,game.reviews)); },
+  replay:playBanter,
   log() { show(logPanel(view())); },
+  speeches() { show(logPanel(view(),true)); },
+  chat(button) { show(chatPanel(view(),Number(button.dataset.seat) || null)); },
+  address(button) {
+    const target = Number(button.dataset.seat) || null;
+    panel.innerHTML = chatPanel(view(),target);
+    panel.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  },
+  say(button) {
+    const {intent,seat} = button.dataset;
+    const line = speak(view(),intent,Number(seat) || null);
+    panel.close();
+    sendMessage(line);
+  },
   stats() { show(statsPanel(session.stats, view())); },
   mark(button) {
     const i = Number(button.dataset.seat);
@@ -272,6 +404,7 @@ document.addEventListener('click', ev => {
 });
 panel.addEventListener('change', ev => {
   if (ev.target.id === 'speed') prefs.speed = Number(ev.target.value);
+  if (ev.target.id === 'chatter') prefs.chatter = ev.target.value;
   if (ev.target.id === 'volume') {
     prefs.sound = ev.target.value === 'on';
     updateSound();
@@ -294,4 +427,8 @@ window.matchMedia('(max-height:560px)').addEventListener('change', draw);
 updateSound();
 document.querySelector('#hero-cards').innerHTML = heroCards();
 lobby.addEventListener('change', updateLineup);
+if (game && finishIfDecided(game)) {
+  finishRound();
+  remember();
+}
 home();

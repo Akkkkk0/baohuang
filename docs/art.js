@@ -3,6 +3,7 @@ import {BIG, SMALL, faces} from './rules.js';
 export const names = ['我', '关羽', '曹操', '小乔', '诸葛亮', '张飞', '赵云', '孙权', '貂蝉'];
 const portraits = [0, 3, 1, 2, 4, 5, 6, 7, 8];
 const icons = {
+  chat: '<path d="M9 19h9a4 4 0 0 0 4-4V8a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v7a4 4 0 0 0 4 4v3l4-3"/><path stroke-width="2.7" d="M7.5 11.5h.1m4.4 0h.1m4.4 0h.1"/>',
   home: '<path d="m2 11 10-9 10 9m-17-2v12h5v-7h4v7h5V9"/>',
   sound: '<path d="M11 4 5 9H2v6h3l6 5zM15 8q4 4 0 8m3-11q7 7 0 14"/>',
   muted: '<path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6"/>',
